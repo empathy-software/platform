@@ -288,7 +288,9 @@ pipeline {
             }
             steps {
                 dir("${basePath}/infra/test") {
-                    sh "ENVIRONMENT=test ansible-playbook ../deploy-restart.yml -e \"workspace=${workspace} variable_host=control branch_type= build_type= restart=${restart}\""
+                    withCredentials([file(credentialsId: 'site-passfile', variable: 'VAULT_PASS_FILE')]) {
+                        sh "chmod 400 \"\$VAULT_PASS_FILE\" && ENVIRONMENT=test ansible-playbook ../deploy-restart.yml --vault-password-file \"\$VAULT_PASS_FILE\" -e \"workspace=${workspace} variable_host=control branch_type= build_type= restart=${restart}\""
+                    }
                 }
             }
         }

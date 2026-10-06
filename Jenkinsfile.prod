@@ -137,8 +137,9 @@ pipeline {
                     echo "${deployCmd}"
                 }
                 dir("${basePath}/infra/prod") {
-                    
-                    sh "${deployCmd}"
+                    withCredentials([file(credentialsId: 'site-passfile', variable: 'VAULT_PASS_FILE')]) {
+                        sh "chmod 400 \"\$VAULT_PASS_FILE\" && ${deployCmd} --vault-password-file \"\$VAULT_PASS_FILE\""
+                    }
                 }
             }
         }
@@ -153,7 +154,9 @@ pipeline {
             }
             steps {
                 dir("${basePath}/infra/prod") {
-                    sh "ENVIRONMENT=test ansible-playbook ../deploy-restart.yml -e \"variable_host=engywook branch_type= build_type= restart=${restart} workspace=${workspace}\""
+                    withCredentials([file(credentialsId: 'site-passfile', variable: 'VAULT_PASS_FILE')]) {
+                        sh "chmod 400 \"\$VAULT_PASS_FILE\" && ENVIRONMENT=test ansible-playbook ../deploy-restart.yml --vault-password-file \"\$VAULT_PASS_FILE\" -e \"variable_host=engywook branch_type= build_type= restart=${restart} workspace=${workspace}\""
+                    }
                 }
             }
         }

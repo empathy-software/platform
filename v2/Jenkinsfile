@@ -338,11 +338,15 @@ pipeline {
                         echo restartVarsJson
                     }
 
-                    sh '''
-                        set -eu
-                        ENVIRONMENT=test ansible-playbook ../deploy-restart.yml \
-                          --extra-vars @restart_vars.json
-                    '''
+                    withCredentials([file(credentialsId: 'site-passfile', variable: 'VAULT_PASS_FILE')]) {
+                        sh '''
+                            set -eu
+                            chmod 400 "$VAULT_PASS_FILE"
+                            ENVIRONMENT=test ansible-playbook ../deploy-restart.yml \
+                              --extra-vars @restart_vars.json \
+                              --vault-password-file "$VAULT_PASS_FILE"
+                        '''
+                    }
                 }
             }
         }
@@ -541,11 +545,15 @@ pipeline {
                                 echo restartVarsJson
                             }
 
-                            sh '''
-                                set -eu
-                                ENVIRONMENT=test ansible-playbook ../deploy.yml \
-                                  --extra-vars @restart_vars.json
-                            '''
+                            withCredentials([file(credentialsId: 'site-passfile', variable: 'VAULT_PASS_FILE')]) {
+                                sh '''
+                                    set -eu
+                                    chmod 400 "$VAULT_PASS_FILE"
+                                    ENVIRONMENT=test ansible-playbook ../deploy.yml \
+                                      --extra-vars @restart_vars.json \
+                                      --vault-password-file "$VAULT_PASS_FILE"
+                                '''
+                            }
                         }
                     }
                 }

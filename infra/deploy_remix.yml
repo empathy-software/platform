@@ -12,7 +12,7 @@
 
 - name: build remix frontend
   ansible.builtin.command:
-    argv: "{{ compose_cli_argv + ['run', '--rm', '--no-deps', '--user', ansible_user_uid ~ ':' ~ ansible_user_gid, '-e', 'HOME=/tmp', '--entrypoint', 'sh', 'remix', '-c', remix_build_cmd] }}"
+    argv: "{{ compose_cli_argv + ['run', '--rm', '--no-deps', '--user', ansible_user_uid ~ ':' ~ ansible_user_gid, '-e', 'HOME=/tmp', '-e', 'NODE_ENV=development', '--entrypoint', 'sh', 'remix', '-c', remix_build_cmd] }}"
   vars:
     remix_build_cmd: >-
       set -eu;
@@ -21,7 +21,7 @@
         sh -eu ./build.sh;
       elif [ -f react/package.json ]; then
         cd react;
-        npm install --no-audit --bin-links=false --no-fund;
+        npm install --include=dev --no-audit --bin-links=false --no-fund;
         npm run build;
         mkdir -p server/build server/public;
         cp -r build/. server/build/;

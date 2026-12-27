@@ -18,7 +18,7 @@
       set -eu;
       cd /home/node/project;
       if [ -f build.sh ]; then
-        sh ./build.sh;
+        sh -eu ./build.sh;
       elif [ -f react/package.json ]; then
         cd react;
         npm install --no-audit --bin-links=false --no-fund;
@@ -30,13 +30,24 @@
       else
         echo "No build.sh or react/package.json for remix build" >&2;
         exit 1;
-      fi
+      fi;
+      test -f /home/node/build/server/index.js
   when: remix_build_sh.stat.exists or remix_react_pkg.stat.exists
 
 - name: fail when remix frontend cannot be built
   ansible.builtin.fail:
     msg: "Remix service is present without app, but the project has neither build.sh nor react/package.json."
   when: not remix_build_sh.stat.exists and not remix_react_pkg.stat.exists
+
+- name: check remix server build artifact
+  ansible.builtin.stat:
+    path: "{{ project_dir }}/react/server/build/server/index.js"
+  register: remix_server_build
+
+- name: fail when remix server build artifact is missing
+  ansible.builtin.fail:
+    msg: "Remix build finished without {{ project_dir }}/react/server/build/server/index.js"
+  when: not remix_server_build.stat.exists
 
 - name: restart remix after frontend build
   community.docker.docker_compose_v2:

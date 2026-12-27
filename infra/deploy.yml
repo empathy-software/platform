@@ -114,5 +114,15 @@
         services: "{{ (rebuild | length > 0) | ternary(rebuild, omit) }}"
         env_files: "{{ env_file.stat.exists | ternary([project_dir ~ '/.env'], omit) }}"
         files: "{{ compose_files }}"
+
+    - name: record merged compose services
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/deploy_compose_services.yml"
+
+    - name: build remix frontend when the app service is disabled
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/deploy_remix.yml"
+      when:
+        - compose_services is defined
+        - "'remix' in compose_services"
+        - "'app' not in compose_services"
 ...
 

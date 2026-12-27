@@ -43,6 +43,7 @@ def subRepo = false
 def subRepoRepo = ""
 def subRepoBranch = ""
 def initDB = false
+def hasComposeApp = true
 def noWWW = false
 def liveURL = ""
 def liveURL2 = ""
@@ -343,12 +344,34 @@ pipeline {
             }
         }
 
+        stage("Record compose services") {
+            when {
+                allOf {
+                    expression { backup == false }
+                    expression { restore == false }
+                }
+            }
+            steps {
+                script {
+                    if (fileExists("${workspacePath}/.compose-services")) {
+                        def services = readFile("${workspacePath}/.compose-services").readLines().collect { it.trim() }.findAll { it }
+                        hasComposeApp = services.contains("app")
+                        echo "compose services=${services} hasApp=${hasComposeApp}"
+                    } else {
+                        hasComposeApp = true
+                        echo "compose services file missing; assuming app service"
+                    }
+                }
+            }
+        }
+
         stage("Compile simple") {
             when {
                 allOf {
                     expression { backup == false }
                     expression { restore == false }
                     expression { buildString.isEmpty() }
+                    expression { hasComposeApp }
                 }
             }
             steps {
@@ -362,6 +385,7 @@ pipeline {
                     expression { backup == false }
                     expression { restore == false }
                     expression { !buildString.isEmpty() }
+                    expression { hasComposeApp }
                 }
             }
             steps {
@@ -410,6 +434,7 @@ pipeline {
                 allOf {
                     expression { backup == false }
                     expression { restore == false }
+                    expression { hasComposeApp }
                 }
             }
             steps {
@@ -430,6 +455,7 @@ pipeline {
                     expression { backup == false }
                     expression { restore == false }
                     expression { initDB == true }
+                    expression { hasComposeApp }
                 }
             }
             steps {

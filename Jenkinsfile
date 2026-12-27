@@ -28,6 +28,7 @@ def restart = "'[]'"
 def rebuild = "'[]'"
 def appContainer = "v8"
 def workspace = ""
+def hasComposeApp = true
 
 /** Join CSV host lists; trim, drop empties, de-dupe (order preserved).
  *  Not a varargs closure — Jenkins CPS often drops String... args. */
@@ -318,12 +319,33 @@ pipeline {
                 }
             }
         }
+        stage("Record compose services") {
+            when {
+                allOf {
+                    expression { backup == false }
+                    expression { restore == false }
+                }
+            }
+            steps {
+                script {
+                    if (fileExists("${basePath}/.compose-services")) {
+                        def services = readFile("${basePath}/.compose-services").readLines().collect { it.trim() }.findAll { it }
+                        hasComposeApp = services.contains("app")
+                        echo "compose services=${services} hasApp=${hasComposeApp}"
+                    } else {
+                        hasComposeApp = true
+                        echo "compose services file missing; assuming app service"
+                    }
+                }
+            }
+        }
         stage("Compile simple") {
             when {
                 allOf {
                     expression { backup == false }
                     expression { restore == false }
                     expression { buildString.isEmpty() }
+                    expression { hasComposeApp }
                 }
             }
             steps {
@@ -336,6 +358,7 @@ pipeline {
                     expression { backup == false }
                     expression { restore == false }
                     expression { !buildString.isEmpty() }
+                    expression { hasComposeApp }
                 }
             }
             steps {
@@ -360,6 +383,9 @@ pipeline {
             }
         }
         stage("Configure") {
+            when {
+                expression { hasComposeApp }
+            }
             steps {
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_docroot /var/www/project"
                 // WEB_ROOT = cms host (API / uploads / PayPal notify) on split FE sites,
@@ -376,6 +402,7 @@ pipeline {
             when {
                 allOf {
                     expression { initDB == true }
+                    expression { hasComposeApp }
                 }
             }
             steps {

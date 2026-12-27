@@ -1,0 +1,48 @@
+# Remix-only stacks disable the Empathy app container, so Jenkins cannot
+# `docker exec app-… ant`. Build the frontend in the remix image instead.
+- name: check remix project build script
+  ansible.builtin.stat:
+    path: "{{ project_dir }}/build.sh"
+  register: remix_build_sh
+
+- name: check remix app package
+  ansible.builtin.stat:
+    path: "{{ project_dir }}/react/package.json"
+  register: remix_react_pkg
+
+- name: build remix frontend
+  ansible.builtin.command:
+    argv: "{{ compose_cli_argv + ['run', '--rm', '--no-deps', '--user', ansible_user_uid ~ ':' ~ ansible_user_gid, '-e', 'HOME=/tmp', '--entrypoint', 'sh', 'remix', '-c', remix_build_cmd] }}"
+  vars:
+    remix_build_cmd: >-
+      set -eu;
+      cd /home/node/project;
+      if [ -f build.sh ]; then
+        sh ./build.sh;
+      elif [ -f react/package.json ]; then
+        cd react;
+        npm install --no-audit --bin-links=false --no-fund;
+        npm run build;
+        mkdir -p server/build server/public;
+        cp -r build/. server/build/;
+        if [ -d public ]; then cp -r public/. server/public/; fi;
+        if [ -f server.js ]; then cp server.js server/server.js; fi;
+      else
+        echo "No build.sh or react/package.json for remix build" >&2;
+        exit 1;
+      fi
+  when: remix_build_sh.stat.exists or remix_react_pkg.stat.exists
+
+- name: fail when remix frontend cannot be built
+  ansible.builtin.fail:
+    msg: "Remix service is present without app, but the project has neither build.sh nor react/package.json."
+  when: not remix_build_sh.stat.exists and not remix_react_pkg.stat.exists
+
+- name: restart remix after frontend build
+  community.docker.docker_compose_v2:
+    project_src: "{{ playbook_dir }}/..{{ build_type_dir | default('') }}"
+    services:
+      - remix
+    recreate: always
+    env_files: "{{ env_file.stat.exists | ternary([project_dir ~ '/.env'], omit) }}"
+    files: "{{ compose_files }}"

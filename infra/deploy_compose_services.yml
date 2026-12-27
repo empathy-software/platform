@@ -1,0 +1,33 @@
+- name: assemble compose cli
+  ansible.builtin.set_fact:
+    compose_cli_argv: "{{ ['docker', 'compose', '--project-directory', playbook_dir ~ '/..' ~ (build_type_dir | default(''))] }}"
+
+- name: add compose file arguments
+  ansible.builtin.set_fact:
+    compose_cli_argv: "{{ compose_cli_argv + ['-f', playbook_dir ~ '/..' ~ (build_type_dir | default('')) ~ '/' ~ item] }}"
+  loop: "{{ compose_files }}"
+
+- name: add env file argument
+  ansible.builtin.set_fact:
+    compose_cli_argv: "{{ compose_cli_argv + ['--env-file', project_dir ~ '/.env'] }}"
+  when: env_file.stat.exists | default(false)
+
+- name: list merged compose services
+  ansible.builtin.command:
+    argv: "{{ compose_cli_argv + ['config', '--services'] }}"
+  changed_when: false
+  register: compose_services_cmd
+
+- name: store merged compose services
+  ansible.builtin.set_fact:
+    compose_services: "{{ compose_services_cmd.stdout_lines }}"
+
+- name: write merged compose services for the pipeline
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/..{{ build_type_dir | default('') }}/.compose-services"
+    content: "{{ compose_services | join('\n') }}\n"
+    mode: "0644"
+
+- name: show merged compose services
+  ansible.builtin.debug:
+    var: compose_services

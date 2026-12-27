@@ -10,6 +10,13 @@ def restore = ""
 def noWWW = false
 def liveURL = ""
 def liveURL2 = ""
+/** Comma-delimited extra storefront vhosts (merged into url2 / Next VIRTUAL_HOST). */
+def extraHosts = ""
+/** Optional Empathy / docker-partial CMS host — single host, not CSV (e.g. cms.acelondon.net). */
+def cmsHost = ""
+/** Comma-delimited host→vendor map for the FE: host=slug,host2=slug2 */
+def storefrontHostMap = ""
+def webRoot = ""
 def deployCmd = ""
 def doBackup = false
 def doRestore = false
@@ -17,6 +24,23 @@ def restart = "'[]'"
 def rebuild = "'[]'"
 def appContainer = "v8"
 def workspace = ""
+
+/** Join CSV host lists; trim, drop empties, de-dupe (order preserved).
+ *  Not a varargs closure — Jenkins CPS often drops String... args. */
+def joinHosts = { String a, String b ->
+    def seen = [] as Set
+    def out = []
+    [a, b].each { part ->
+        "${part ?: ''}".split(',').each { raw ->
+            def h = raw?.trim()
+            if (h && !seen.contains(h)) {
+                seen.add(h)
+                out.add(h)
+            }
+        }
+    }
+    return out.join(',')
+}
 
 
 if (params.appContainer != null) {
@@ -47,6 +71,18 @@ if (params.noWWW != null) {
     noWWW = params.noWWW
 }
 
+if (params.extraHosts != null) {
+    extraHosts = "${params.extraHosts}".trim()
+}
+
+if (params.cmsHost != null) {
+    cmsHost = "${params.cmsHost}".trim()
+}
+
+if (params.storefrontHostMap != null) {
+    storefrontHostMap = "${params.storefrontHostMap}".trim()
+}
+
 
 pipeline {
     agent any
@@ -63,18 +99,38 @@ pipeline {
         stage("determine www") {
             steps {
                 script {
+                    // Prod convention: url is the primary shop host; optional www twin in url2.
                     if (!noWWW) {
                         liveURL = "${url}"
                         liveURL2 = "www.${url}"
                     } else {
                         liveURL = "${url}"
+                        liveURL2 = ""
+                    }
+                    // Additional brand storefronts (e.g. veil.clothing, wilprim3.com) → Next VIRTUAL_HOST CSV.
+                    liveURL2 = joinHosts(liveURL2, extraHosts)
+
+                    // Split FE/CMS sites: Empathy WEB_ROOT is the PHP host, not a storefront host.
+                    if (cmsHost != "") {
+                        webRoot = cmsHost
+                    } else if (extraHosts != "" || storefrontHostMap != "") {
+                        if (liveURL.startsWith("www.")) {
+                            webRoot = "cms." + liveURL.substring(4)
+                        } else {
+                            webRoot = "cms-" + liveURL
+                        }
+                    } else {
+                        webRoot = liveURL
                     }
                 }
             }
         }
         stage("Echo live url") {
             steps {
-                echo "${liveURL}"
+                echo "liveURL=${liveURL}"
+                echo "liveURL2(extra storefronts)=${liveURL2}"
+                echo "webRoot(cms)=${webRoot}"
+                echo "storefrontHostMap=${storefrontHostMap}"
             }
         }
         stage("Echo job name") {
@@ -131,12 +187,44 @@ pipeline {
         }
         stage("Deploy to 'test' without using branch id") {
             steps {
-                script {
-                    // hard-code branch_type to fix sub-dirs
-                    deployCmd = "ENVIRONMENT=test ansible-playbook ../deploy-prod.yml -e \"url=${liveURL} url2=${liveURL2} branch_type= build_type= app_container=${appContainer} branch_id=${branchId} project_name=${projectName} backup=${doBackup} restore=${doRestore} base_path=${basePath} rebuild=${rebuild} workspace=${workspace}\""
-                    echo "${deployCmd}"
-                }
                 dir("${basePath}/infra/prod") {
+                    script {
+                        def parsedRebuild
+                        if (rebuild?.trim()) {
+                            try {
+                                parsedRebuild = new groovy.json.JsonSlurperClassic().parseText(rebuild)
+                            } catch (Exception e) {
+                                parsedRebuild = []
+                            }
+                        } else {
+                            parsedRebuild = []
+                        }
+
+                        def extra = [
+                          app_container: appContainer ?: '',
+                          url:          liveURL ?: '',
+                          url2:         liveURL2 ?: '',
+                          extra_hosts:  extraHosts ?: '',
+                          cms_url:      (cmsHost != "" || extraHosts != "" || storefrontHostMap != "") ? (webRoot ?: '') : '',
+                          storefront_host_map: storefrontHostMap ?: '',
+                          branch_type:  '',
+                          build_type:   '',
+                          branch_id:    branchId ?: '',
+                          project_name: projectName ?: '',
+                          backup:       doBackup,
+                          restore:      doRestore,
+                          base_path:    basePath ?: '',
+                          rebuild:      parsedRebuild,
+                          workspace:    workspace
+                        ]
+
+                        echo "ansible extra_vars url=${extra.url} url2=${extra.url2} cms_url=${extra.cms_url} extra_hosts=${extra.extra_hosts}"
+                        writeFile file: 'extra_vars.json',
+                            text: groovy.json.JsonOutput.toJson(extra)
+
+                        deployCmd = "ENVIRONMENT=test ansible-playbook ../deploy-prod.yml --extra-vars @extra_vars.json"
+                        echo "${deployCmd}"
+                    }
                     withCredentials([file(credentialsId: 'site-passfile', variable: 'VAULT_PASS_FILE')]) {
                         sh "chmod 400 \"\$VAULT_PASS_FILE\" && ${deployCmd} --vault-password-file \"\$VAULT_PASS_FILE\""
                     }

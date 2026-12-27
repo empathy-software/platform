@@ -120,6 +120,8 @@
     host_workspace_path: "{{ hostvars['control']['remote_workspace_path'] }}"
     project_dir: "{{ hostvars['control']['workspace'] | replace('.live', '') }}/project"
     build_path: "{{ host_project_path }}"
+    # deploy_vars.yml runs on control; copy the merged CSV so docker-partial sees it.
+    storefront_url2: "{{ hostvars['control']['storefront_url2'] | default('') }}"
   gather_facts: yes
   tasks:
     - name: create directory
@@ -172,6 +174,7 @@
     project_src: "{{ hostvars['control']['project_src'] }}"
     host_project_path: "{{ hostvars['control']['remote_project_path'] }}"
     host_workspace_path: "{{ hostvars['control']['remote_workspace_path'] }}"
+    storefront_url2: "{{ hostvars['control']['storefront_url2'] | default('') }}"
     #partial_file: "{{ playbook_dir }}/../docker-compose.partial.yml"
     #partial_text: "{{ lookup('file', partial_file, lstrip=false, rstrip=false, errors='ignore') }}"
     partial_text: ""
@@ -244,7 +247,14 @@
 
         - name: parse rebuild list
           set_fact:
-            rebuild_list: "{{ (rebuild | default('[]')) | from_json }}"
+            # Jenkins may pass a JSON string ('[]') or a real list via extra_vars.json.
+            rebuild_list: >-
+              {{
+                (rebuild | default([]))
+                if (rebuild | default([]) | type_debug) != 'str'
+                else ((rebuild | default('[]')) | from_json)
+              }}
+
 
         - name: check if env file exists
           ansible.builtin.stat:
@@ -265,7 +275,16 @@
 
         - name: "set web root"
           command:
-            cmd: "docker exec -u www-data app-{{ branch_id }} php ./vendor/bin/empathy --set_webroot {{ (url2 != '') | ternary(url2, url) }}"
+            # Prefer cms_url (Jenkins cmsHost) so IPN/POD/admin match the PHP vhost,
+            # not a storefront host from url/url2.
+            cmd: >-
+              docker exec -u www-data app-{{ branch_id }}
+              php ./vendor/bin/empathy --set_webroot
+              {{
+                (cms_url | default('') | length > 0)
+                | ternary(cms_url, (url2 | default('') | length > 0) | ternary(url2, url))
+              }}
+
 
         # - name: "set db host"
         #   command:

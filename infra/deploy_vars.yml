@@ -7,6 +7,28 @@
   set_fact:
     branch_id: "{% if extracted_branch_id is iterable and extracted_branch_id is not string %}{{ extracted_branch_id | first  }}{% else %}0{% endif %}"
 
+# Merge url2 + extra_hosts into one CSV for docker-partial / base compose.
+# Use storefront_url2 in templates — Ansible extra-vars beat set_fact, so we
+# cannot reassign url2 itself when Jenkins passed an empty url2.
+- name: merge storefront host CSV (url2 + extra_hosts)
+  set_fact:
+    storefront_url2: >-
+      {{
+        (
+          ((url2 | default('')) ~ ',' ~ (extra_hosts | default('')))
+          .split(',')
+          | map('trim')
+          | reject('equalto', '')
+          | unique
+          | list
+          | join(',')
+        )
+      }}
+
+- name: debug storefront hosts
+  debug:
+    msg: "url={{ url | default('') }} url2={{ url2 | default('') }} extra_hosts={{ extra_hosts | default('') }} storefront_url2={{ storefront_url2 }}"
+
 - name: inspect jenkins container
   docker_container_info:
     name: jenkins-jenkins

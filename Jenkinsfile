@@ -17,10 +17,34 @@ def initDB = false
 def noWWW = false
 def liveURL = ""
 def liveURL2 = ""
+/** Comma-delimited extra storefront vhosts (merged into url2 / Next VIRTUAL_HOST). e.g. veil-ace-store.staging…,third-shop.staging… */
+def extraHosts = ""
+/** Optional Empathy WEB_ROOT override — single host, not CSV (e.g. cms-ace-store.staging.tubulr.com). */
+def cmsHost = ""
+/** Comma-delimited host→vendor map for the FE: host=slug,host2=slug2 */
+def storefrontHostMap = ""
+def webRoot = ""
 def restart = "'[]'"
 def rebuild = "'[]'"
 def appContainer = "v8"
 def workspace = ""
+
+/** Join CSV host lists; trim, drop empties, de-dupe (order preserved).
+ *  Not a varargs closure — Jenkins CPS often drops String... args. */
+def joinHosts = { String a, String b ->
+    def seen = [] as Set
+    def out = []
+    [a, b].each { part ->
+        "${part ?: ''}".split(',').each { raw ->
+            def h = raw?.trim()
+            if (h && !seen.contains(h)) {
+                seen.add(h)
+                out.add(h)
+            }
+        }
+    }
+    return out.join(',')
+}
 
 
 if (params.appContainer != null) {
@@ -76,6 +100,18 @@ if (params.noWWW != null) {
     noWWW = params.noWWW
 }
 
+if (params.extraHosts != null) {
+    extraHosts = "${params.extraHosts}".trim()
+}
+
+if (params.cmsHost != null) {
+    cmsHost = "${params.cmsHost}".trim()
+}
+
+if (params.storefrontHostMap != null) {
+    storefrontHostMap = "${params.storefrontHostMap}".trim()
+}
+
 def repoUrl = (repo ==~ /^(https?:\/\/|git@|ssh:\/\/).*/) ? repo : "ssh://mikewhiting.co/var/git/${repo}"
 
 pipeline {
@@ -96,12 +132,29 @@ pipeline {
         stage("determine www") {
             steps {
                 script {
+                    // Primary shop host (+ optional apex twin when www.*).
                     if (!noWWW) {
                         liveURL = "www.${url}"
                         liveURL2 = "${url}"
                     } else {
                         liveURL = "${url}"
                         liveURL2 = ""
+                    }
+                    // N additional storefronts (veil-…, third-…, …) → ansible url2 CSV.
+                    liveURL2 = joinHosts(liveURL2, extraHosts)
+
+                    // Split FE/CMS sites: Empathy WEB_ROOT is the PHP host, not the shop host.
+                    // Traditional PHP-only jobs keep liveURL unless cmsHost / extra storefronts are set.
+                    if (cmsHost != "") {
+                        webRoot = cmsHost
+                    } else if (extraHosts != "" || storefrontHostMap != "") {
+                        if (liveURL.startsWith("www.")) {
+                            webRoot = "cms." + liveURL.substring(4)
+                        } else {
+                            webRoot = "cms-" + liveURL
+                        }
+                    } else {
+                        webRoot = liveURL
                     }
                 }
             }
@@ -113,7 +166,10 @@ pipeline {
         }
         stage("Echo live url") {
             steps {
-                echo "${liveURL}"
+                echo "liveURL=${liveURL}"
+                echo "liveURL2(extra storefronts)=${liveURL2}"
+                echo "webRoot(cms)=${webRoot}"
+                echo "storefrontHostMap=${storefrontHostMap}"
             }
         }
         stage("Echo path") {
@@ -230,7 +286,15 @@ pipeline {
                         def extra = [
                           app_container: appContainer ?: '',
                           url:          liveURL ?: '',
+                          // CSV of extra brand hosts (nginx-proxy VIRTUAL_HOST list).
+                          // Also passed as extra_hosts so infra/partials can merge even if
+                          // url2 was wiped by noWWW in an older Jenkinsfile.
                           url2:         liveURL2 ?: '',
+                          extra_hosts:  extraHosts ?: '',
+                          // Optional explicit cms host for docker-partial / Empathy.
+                          // Empty for traditional PHP sites so Ansible keeps the old url/url2 webroot fallback.
+                          cms_url:      (cmsHost != "" || extraHosts != "" || storefrontHostMap != "") ? (webRoot ?: '') : '',
+                          storefront_host_map: storefrontHostMap ?: '',
                           branch_type:  '',
                           build_type:   '',
                           branch_id:    branchId ?: '',
@@ -238,6 +302,7 @@ pipeline {
                           workspace:    workspace
                         ]
 
+                        echo "ansible extra_vars url2=${extra.url2} extra_hosts=${extra.extra_hosts}"
                         writeFile file: 'extra_vars.json',
                             text: groovy.json.JsonOutput.toJson(extra)
                     }
@@ -297,7 +362,9 @@ pipeline {
         stage("Configure") {
             steps {
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_docroot /var/www/project"
-                sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_webroot ${liveURL}"
+                // WEB_ROOT = cms host (API / uploads / PayPal notify) on split FE sites,
+                // otherwise the shop host.
+                sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_webroot ${webRoot}"
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_publicdir \"\""
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --misc tpl_cache"
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_dbserver mysql"

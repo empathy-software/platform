@@ -46,11 +46,34 @@ def initDB = false
 def noWWW = false
 def liveURL = ""
 def liveURL2 = ""
+/** Comma-delimited extra storefront vhosts (merged into url2 / Next VIRTUAL_HOST). */
+def extraHosts = ""
+/** Optional Empathy WEB_ROOT override — single host, not CSV. */
+def cmsHost = ""
+/** Comma-delimited host→vendor map for the FE: host=slug,host2=slug2 */
+def storefrontHostMap = ""
+def webRoot = ""
 def restart = "[]"
 def rebuild = "[]"
 def appContainer = "v8"
 def gitSha = ""
 def shortSha = ""
+
+/** Join CSV host lists; trim, drop empties, de-dupe (order preserved). */
+def joinHosts = { String a, String b ->
+    def seen = [] as Set
+    def out = []
+    [a, b].each { part ->
+        "${part ?: ''}".split(',').each { raw ->
+            def h = raw?.trim()
+            if (h && !seen.contains(h)) {
+                seen.add(h)
+                out.add(h)
+            }
+        }
+    }
+    return out.join(',')
+}
 
 pipeline {
     agent any
@@ -127,6 +150,18 @@ pipeline {
                         noWWW = params.noWWW
                     }
 
+                    if (params.extraHosts != null) {
+                        extraHosts = "${params.extraHosts}".trim()
+                    }
+
+                    if (params.cmsHost != null) {
+                        cmsHost = "${params.cmsHost}".trim()
+                    }
+
+                    if (params.storefrontHostMap != null) {
+                        storefrontHostMap = "${params.storefrontHostMap}".trim()
+                    }
+
                     if (params.restartContainers != null) {
                         restart = linesToJsonArray(params.restartContainers)
                     }
@@ -156,6 +191,19 @@ pipeline {
                         liveURL = url
                         liveURL2 = ""
                     }
+                    liveURL2 = joinHosts(liveURL2, extraHosts)
+
+                    if (cmsHost != "") {
+                        webRoot = cmsHost
+                    } else if (extraHosts != "" || storefrontHostMap != "") {
+                        if (liveURL.startsWith("www.")) {
+                            webRoot = "cms." + liveURL.substring(4)
+                        } else {
+                            webRoot = "cms-" + liveURL
+                        }
+                    } else {
+                        webRoot = liveURL
+                    }
 
                     branchId = sh(
                         script: "printf %s '${url}' | md5sum | awk '{print \$1}'",
@@ -168,6 +216,8 @@ pipeline {
                     echo "branchId=${branchId}"
                     echo "liveURL=${liveURL}"
                     echo "liveURL2=${liveURL2}"
+                    echo "webRoot=${webRoot}"
+                    echo "storefrontHostMap=${storefrontHostMap}"
                     echo "restart=${restart}"
                     echo "rebuild=${rebuild}"
                 }
@@ -261,10 +311,14 @@ pipeline {
             steps {
                 dir("${workspacePath}/infra/test") {
                     script {
+                        def cmsUrl = (cmsHost != "" || extraHosts != "" || storefrontHostMap != "") ? (webRoot ?: '') : ''
                         def extraVarsJson = """{
   "app_container": "${jsonEscape(appContainer ?: '')}",
   "url": "${jsonEscape(liveURL ?: '')}",
   "url2": "${jsonEscape(liveURL2 ?: '')}",
+  "extra_hosts": "${jsonEscape(extraHosts ?: '')}",
+  "cms_url": "${jsonEscape(cmsUrl)}",
+  "storefront_host_map": "${jsonEscape(storefrontHostMap ?: '')}",
   "branch_type": "",
   "build_type": "",
   "branch_id": "${jsonEscape(branchId ?: '')}",
@@ -360,7 +414,7 @@ pipeline {
             }
             steps {
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_docroot /var/www/project"
-                sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_webroot ${liveURL}"
+                sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_webroot ${webRoot}"
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_publicdir \"\""
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --misc tpl_cache"
                 sh "docker exec -u www-data app-${branchId} php ./vendor/bin/empathy --set_dbserver db-${branchId}"
@@ -492,10 +546,14 @@ pipeline {
                     steps {
                         dir("${workspacePath}/infra/test") {
                             script {
+                                def cmsUrl = (cmsHost != "" || extraHosts != "" || storefrontHostMap != "") ? (webRoot ?: '') : ''
                                 def extraVarsJson = """{
           "app_container": "${jsonEscape(appContainer ?: '')}",
           "url": "${jsonEscape(liveURL ?: '')}",
           "url2": "${jsonEscape(liveURL2 ?: '')}",
+          "extra_hosts": "${jsonEscape(extraHosts ?: '')}",
+          "cms_url": "${jsonEscape(cmsUrl)}",
+          "storefront_host_map": "${jsonEscape(storefrontHostMap ?: '')}",
           "branch_type": "",
           "build_type": "",
           "branch_id": "${jsonEscape(branchId ?: '')}",

@@ -11,7 +11,7 @@ services:
     hostname: app{{ stack_id }}
     image: registry.gitlab.com/mikejw/empathy/app-php-{% if env == "dev" %}dev{% elif env == "test" %}test-wnode{% else %}prod{% endif %}:{{ app_container_tag }}
     environment:
-    - VIRTUAL_HOST={{ url }}{% if url2 != "" %},{{ url2 }}{% endif %}
+    - VIRTUAL_HOST={{ url }}{% if (storefront_url2 | default(url2 | default(''))) != "" %},{{ storefront_url2 | default(url2) }}{% endif %}
     - VIRTUAL_PORT=80
     # Unique Memcached DNS on shared nginx-proxy (service name "cache" collides).
     - CACHE_HOST=cache{{ stack_id }}
